@@ -10,19 +10,46 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 
-final class ImageCopier {
+public final class ImageCopier {
+	/** Pixeles de GUI que ocupa el borde alrededor del texto. */
 	private static final int BORDER = 4;
 
+	/** Fondo solido (el color del tooltip vanilla) que tapa el inventario. */
+	private static final int BACKGROUND = 0xFF100010;
+
+	private static int framesLeft;
+	private static long requestedAt;
+
 	static void copy() {
-		Minecraft client = Minecraft.getInstance();
-		TooltipBounds bounds = TooltipBounds.recent();
-		if (bounds == null) {
+		if (TooltipBounds.recent() == null) {
 			TooltipCopyClient.notify("No hay tooltip visible");
 			return;
 		}
+		framesLeft = 3;
+		requestedAt = System.nanoTime();
+	}
+
+	/** Se llama justo antes de dibujar cada tooltip. */
+	public static void onTooltip(GuiGraphicsExtractor graphics) {
+		if (framesLeft == 0) return;
+		if (System.nanoTime() - requestedAt > 1_000_000_000L) {
+			framesLeft = 0;
+			return;
+		}
+		graphics.fill(0, 0, graphics.guiWidth(), graphics.guiHeight(), BACKGROUND);
+		// En el tercer cuadro, lo que esta en el framebuffer ya tiene el fondo solido.
+		if (--framesLeft == 0) capture();
+	}
+
+	private static void capture() {
+		Minecraft client = Minecraft.getInstance();
+		TooltipBounds bounds = TooltipBounds.recent();
+		if (bounds == null) return;
 		int scale = (int) client.getWindow().getGuiScale();
 		Path folder = client.gameDirectory.toPath().resolve("screenshots").resolve("tooltips");
+
 		Screenshot.takeScreenshot(client.gameRenderer.mainRenderTarget(), full -> {
 			try (full) {
 				int left = Math.max(0, (bounds.x() - BORDER) * scale);
@@ -30,11 +57,14 @@ final class ImageCopier {
 				int right = Math.min(full.getWidth(), (bounds.x() + bounds.width() + BORDER) * scale);
 				int bottom = Math.min(full.getHeight(), (bounds.y() + bounds.height() + BORDER) * scale);
 				if (right <= left || bottom <= top) return;
+
 				Files.createDirectories(folder);
 				Path file = folder.resolve("tooltip-" + System.currentTimeMillis() + ".png").toAbsolutePath();
 				try (NativeImage crop = new NativeImage(right - left, bottom - top, false)) {
 					for (int y = top; y < bottom; y++) {
-						for (int x = left; x < right; x++) crop.setPixel(x - left, y - top, full.getPixel(x, y));
+						for (int x = left; x < right; x++) {
+							crop.setPixel(x - left, y - top, full.getPixel(x, y));
+						}
 					}
 					crop.writeToFile(file);
 				}
@@ -47,6 +77,7 @@ final class ImageCopier {
 		});
 	}
 
+	/** Java en Minecraft corre sin AWT, asi que se usa una herramienta del sistema. */
 	private static boolean toClipboard(Path file) {
 		String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
 		String path = file.toString();
@@ -59,7 +90,7 @@ final class ImageCopier {
 		if (os.contains("mac")) {
 			String escaped = path.replace("\\", "\\\\").replace("\"", "\\\"");
 			return run(null, "osascript", "-e",
-					"set the clipboard to (read (POSIX file \"" + escaped + "\") as «class PNGf»)");
+					"set the clipboard to (read (POSIX file \"" + escaped + "\") as \u00abclass PNGf\u00bb)");
 		}
 		return run(file.toFile(), "wl-copy", "--type", "image/png")
 				|| run(null, "xclip", "-selection", "clipboard", "-t", "image/png", "-i", path);
