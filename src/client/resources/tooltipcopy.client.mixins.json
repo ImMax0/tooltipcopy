@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "mx.max.tooltipcopy.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["AbstractContainerScreenAccessor", "GuiGraphicsExtractorMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
